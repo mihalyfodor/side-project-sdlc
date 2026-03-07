@@ -16,6 +16,25 @@ Every feature goes through three phases:
 
 Each phase has a checklist you complete before moving to the next one. You stay in control of all commits and decisions.
 
+## scope-guard
+
+A git pre-commit hook that enforces PRD file scope at commit time. Automatically resolves the active PRD from the current branch name (`feature/<name>` → `docs/*-<name>.md`). See [docs/01-scope-guard.md](docs/01-scope-guard.md) for the full PRD.
+
+### Quick start
+
+```bash
+./install.sh              # install the pre-commit hook (once)
+./install.sh --uninstall  # remove it
+```
+
+**Windows:** Run `./install.sh` from Git Bash. If `python3` isn't found, replace it with `python` in `.git/hooks/pre-commit`.
+
+### Run tests
+
+```bash
+python3 -m pytest tests/ -v
+```
+
 ## Why?
 
 AI agents are productive but tend to drift, over-engineer, and skip testing. This process keeps things focused and predictable without adding heavy ceremony.
