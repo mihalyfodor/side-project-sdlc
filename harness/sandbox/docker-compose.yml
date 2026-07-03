@@ -1,0 +1,61 @@
+# Sandbox topology
+#
+#   host ─(127.0.0.1:4096)─▶ gateway ─(internal)─▶ opencode ─(internal)─▶ proxy ─▶ openrouter.ai
+#                            [int+egr]              [internal]             [int+egr]
+#
+# Why the `gateway`:
+#   On Docker Desktop, a container attached ONLY to an `internal: true` network
+#   cannot have host ports published (host->container DNAT is dropped), AND it is
+#   the only reliable way to block outbound internet (the `enable_ip_masquerade`
+#   trick does NOT block egress inside Docker Desktop's VM). Those two facts
+#   conflict for `opencode`, which must be both host-reachable and egress-blocked.
+#
+#   Resolution: keep `opencode` on `internal` ONLY (no egress, no published port),
+#   and put a tiny stateless `socat` TCP forwarder (`gateway`) on `internal`+`egress`
+#   so it can publish 127.0.0.1:4096 and pipe raw TCP through to opencode:4096.
+#   The gateway holds no secrets; its internet access is irrelevant.
+#
+# Network roles:
+#   internal (internal: true) - no container on it can reach the internet.
+#   egress   (bridge)         - the only route to openrouter.ai; only proxy needs
+#                               it functionally (gateway joins it merely to be
+#                               publishable).
+services:
+  proxy:
+    build: ./proxy
+    env_file: .env
+    networks:
+      - internal
+      - egress
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz').status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  opencode:
+    build: .
+    depends_on:
+      proxy:
+        condition: service_healthy
+    networks:
+      - internal
+    volumes:
+      - ${WORKSPACE_DIR:?set WORKSPACE_DIR to a scratch dir}:/workspace
+
+  gateway:
+    image: alpine/socat:latest
+    depends_on:
+      - opencode
+    command: TCP-LISTEN:4096,fork,reuseaddr TCP:opencode:4096
+    networks:
+      - internal
+      - egress
+    ports:
+      - "127.0.0.1:4096:4096"
+
+networks:
+  internal:
+    internal: true
+  egress:
+    driver: bridge

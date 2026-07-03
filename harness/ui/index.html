@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Harness Runner</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --edge:#2a2f3a; --fg:#e6e8ec;
+          --muted:#9aa4b2; --accent:#4f8cff; --ok:#3fb950; --bad:#f85149;
+          --warn:#d29922; --busy:#4f8cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  header { padding:14px 20px; border-bottom:1px solid var(--edge);
+           display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:16px; margin:0; }
+  .phase-pill { font-size:12px; padding:3px 10px; border-radius:999px;
+                background:var(--panel); border:1px solid var(--edge); }
+  main { max-width:900px; margin:0 auto; padding:20px; display:flex;
+         flex-direction:column; gap:18px; }
+  .panel { background:var(--panel); border:1px solid var(--edge);
+           border-radius:10px; padding:16px; }
+  .panel.disabled { opacity:.4; pointer-events:none; }
+  .panel h2 { margin:0 0 12px; font-size:14px; letter-spacing:.02em; }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+  input, textarea { width:100%; background:#0d0f14; color:var(--fg);
+    border:1px solid var(--edge); border-radius:6px; padding:8px; font:inherit; }
+  textarea { resize:vertical; min-height:70px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:6px;
+           padding:8px 14px; font:inherit; cursor:pointer; margin-top:10px; }
+  button.secondary { background:#2a2f3a; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  pre.md { background:#0d0f14; border:1px solid var(--edge); border-radius:6px;
+    padding:12px; white-space:pre-wrap; word-break:break-word; max-height:340px;
+    overflow:auto; margin:0; }
+  .task { border:1px solid var(--edge); border-radius:8px; padding:10px;
+          margin-bottom:10px; }
+  .task h3 { margin:0 0 6px; font-size:13px; display:flex; gap:8px;
+             align-items:center; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:999px;
+           text-transform:uppercase; letter-spacing:.03em; }
+  .b-pending{background:#2a2f3a;color:var(--muted);}
+  .b-in_progress{background:rgba(79,140,255,.2);color:var(--busy);}
+  .b-done{background:rgba(63,185,80,.2);color:var(--ok);}
+  .b-failed{background:rgba(248,81,73,.2);color:var(--bad);}
+  .out { background:#08090c; border:1px solid var(--edge); border-radius:6px;
+    padding:10px; font:12px/1.5 ui-monospace,Menlo,monospace; height:260px;
+    overflow:auto; white-space:pre-wrap; word-break:break-word; }
+  .commit { font:12px ui-monospace,monospace; color:var(--muted);
+            padding:3px 0; }
+  .commit b { color:var(--accent); }
+  .esc { border-left:3px solid var(--bad); padding:6px 10px; margin:8px 0;
+         background:rgba(248,81,73,.08); border-radius:0 6px 6px 0; }
+  .muted { color:var(--muted); }
+  .err { color:var(--bad); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Harness Runner</h1>
+  <span class="phase-pill" id="phasePill">no feature</span>
+  <span class="muted" id="featureName"></span>
+</header>
+<main>
+
+  <!-- 1. New feature -->
+  <section class="panel" id="p-new">
+    <h2>1 · New feature</h2>
+    <label>Target repo (absolute path to a git repository)</label>
+    <input id="fRepo" placeholder="/Users/you/projects/my-app" />
+    <label>Feature name (slug)</label>
+    <input id="fName" placeholder="add-logout" />
+    <label>Ticket</label>
+    <textarea id="fTicket" placeholder="Describe the feature to build..."></textarea>
+    <button id="btnCreate">Start feature</button>
+    <div class="err" id="newErr"></div>
+  </section>
+
+  <!-- 2. Spec -->
+  <section class="panel disabled" id="p-spec">
+    <h2>2 · Spec</h2>
+    <pre class="md" id="specView">No spec yet. Run exploration.</pre>
+    <label>Feedback for refinement (optional)</label>
+    <textarea id="specFeedback" placeholder="Adjust scope, fix assumptions..."></textarea>
+    <div class="row">
+      <button id="btnExplore" class="secondary">Explore / Refine spec</button>
+      <button id="btnApproveSpec">Approve spec</button>
+    </div>
+  </section>
+
+  <!-- 3. Tasks -->
+  <section class="panel disabled" id="p-tasks">
+    <h2>3 · Tasks</h2>
+    <div class="row">
+      <button id="btnBreakdown" class="secondary">Generate task breakdown</button>
+      <button id="btnApproveTasks">Approve tasks</button>
+    </div>
+    <div id="taskEditors"></div>
+  </section>
+
+  <!-- 4. Implement -->
+  <section class="panel disabled" id="p-impl">
+    <h2>4 · Implementation</h2>
+    <button id="btnImplement">Run implementation</button>
+    <div id="implTasks" style="margin:12px 0;"></div>
+    <label>Live opencode output</label>
+    <div class="out" id="output"></div>
+  </section>
+
+  <!-- 5. Done -->
+  <section class="panel disabled" id="p-done">
+    <h2>5 · Result</h2>
+    <h3 style="font-size:13px;">Commits</h3>
+    <div id="commits" class="muted">none</div>
+    <h3 style="font-size:13px;margin-top:12px;">Escalations</h3>
+    <div id="escalations" class="muted">none</div>
+  </section>
+
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let phase = null;
+
+const PHASES = ["TICKET","EXPLORING","SPEC_REVIEW","BREAKING_DOWN",
+                "TASKS_REVIEW","IMPLEMENTING","DONE","HALTED"];
+
+async function api(method, path, body) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) { opt.headers["Content-Type"]="application/json";
+    opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  if (!r.ok) { const t = await r.text(); throw new Error(t || r.statusText); }
+  return r.status === 204 ? null : r.json();
+}
+
+function busy(el, on) { if (el) el.disabled = on; }
+
+// --- state rendering ---
+function enable(panelId, on) {
+  $(panelId).classList.toggle("disabled", !on);
+}
+
+async function render(s) {
+  phase = s.phase;
+  $("phasePill").textContent = s.phase || "no feature";
+  $("featureName").textContent = s.name ? `· ${s.name}` : "";
+
+  const active = !!s.phase && s.phase !== "DONE" && s.phase !== "HALTED";
+  enable("p-new", !active || !s.phase);
+  enable("p-spec", ["TICKET","EXPLORING","SPEC_REVIEW"].includes(s.phase));
+  enable("p-tasks", ["BREAKING_DOWN","TASKS_REVIEW"].includes(s.phase));
+  enable("p-impl", ["IMPLEMENTING","DONE","HALTED"].includes(s.phase));
+  enable("p-done", ["DONE","HALTED"].includes(s.phase));
+
+  $("btnApproveSpec").disabled = s.phase !== "SPEC_REVIEW";
+  $("btnApproveTasks").disabled = s.phase !== "TASKS_REVIEW" ||
+    !(s.tasks && s.tasks.length);
+
+  // spec
+  if (s.has_spec) {
+    try { const f = await api("GET","/api/file?path=" +
+      encodeURIComponent(`docs/feature/${s.name}/spec.md`));
+      $("specView").textContent = f.content; } catch(e){}
+  }
+
+  // task editors (phase tasks review)
+  renderTaskEditors(s);
+  renderImplTasks(s);
+  renderResult(s);
+}
+
+async function renderTaskEditors(s) {
+  const box = $("taskEditors");
+  if (!["BREAKING_DOWN","TASKS_REVIEW"].includes(s.phase)) { box.innerHTML=""; return; }
+  if (!s.tasks || !s.tasks.length) { box.innerHTML =
+    "<p class='muted'>No tasks yet. Generate a breakdown.</p>"; return; }
+  box.innerHTML = "";
+  for (const t of s.tasks) {
+    const relPath = `docs/feature/${s.name}/tasks/${t.file}`;
+    let content = "";
+    try { content = (await api("GET","/api/file?path="+encodeURIComponent(relPath))).content; }
+    catch(e){}
+    const div = document.createElement("div");
+    div.className = "task";
+    div.innerHTML = `<h3>${t.number}. ${escapeHtml(t.title)}
+      <span class="badge b-${t.status}">${t.status}</span></h3>`;
+    const ta = document.createElement("textarea");
+    ta.style.minHeight = "140px"; ta.value = content;
+    const btn = document.createElement("button");
+    btn.textContent = "Save"; btn.className = "secondary";
+    btn.onclick = async () => {
+      busy(btn,true);
+      try { await api("PUT","/api/file",{path:relPath,content:ta.value}); }
+      catch(e){ alert("Save failed: "+e.message); } finally { busy(btn,false); }
+    };
+    div.appendChild(ta); div.appendChild(btn); box.appendChild(div);
+  }
+}
+
+function renderImplTasks(s) {
+  const box = $("implTasks");
+  if (!s.tasks || !["IMPLEMENTING","DONE","HALTED"].includes(s.phase)) {
+    box.innerHTML=""; return; }
+  box.innerHTML = s.tasks.map(t =>
+    `<div class="commit">${t.number}. ${escapeHtml(t.title)}
+      <span class="badge b-${t.status}">${t.status}</span></div>`).join("");
+}
+
+function renderResult(s) {
+  const c = $("commits");
+  c.innerHTML = (s.commits && s.commits.length)
+    ? s.commits.map(x => `<div class="commit"><b>${x.sha}</b> ${escapeHtml(x.subject)}</div>`).join("")
+    : "<span class='muted'>none</span>";
+  const e = $("escalations");
+  e.innerHTML = (s.escalations && s.escalations.length)
+    ? s.escalations.map(x => `<div class="esc"><b>Task ${x.task_number}: ${escapeHtml(x.title)}</b>
+        <pre class="md" style="margin-top:6px;">${escapeHtml(x.detail)}</pre></div>`).join("")
+    : "<span class='muted'>none</span>";
+}
+
+function escapeHtml(s){ return (s||"").replace(/[&<>]/g,
+  c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+// --- actions ---
+$("btnCreate").onclick = async () => {
+  $("newErr").textContent = "";
+  busy($("btnCreate"),true);
+  try {
+    await api("POST","/api/feature",
+      { name: $("fName").value.trim(), ticket: $("fTicket").value,
+        repo: $("fRepo").value.trim() || null });
+  } catch(e){ $("newErr").textContent = e.message; }
+  finally { busy($("btnCreate"),false); }
+};
+$("btnExplore").onclick = async () => {
+  busy($("btnExplore"),true);
+  try { await api("POST","/api/explore",{feedback: $("specFeedback").value || null}); }
+  catch(e){ alert(e.message); } finally { busy($("btnExplore"),false); }
+};
+$("btnApproveSpec").onclick = async () => {
+  try { await api("POST","/api/approve-spec"); } catch(e){ alert(e.message); }
+};
+$("btnBreakdown").onclick = async () => {
+  busy($("btnBreakdown"),true);
+  try { await api("POST","/api/breakdown"); }
+  catch(e){ alert(e.message); } finally { busy($("btnBreakdown"),false); }
+};
+$("btnApproveTasks").onclick = async () => {
+  try { await api("POST","/api/approve-tasks"); } catch(e){ alert(e.message); }
+};
+$("btnImplement").onclick = async () => {
+  busy($("btnImplement"),true);
+  try { await api("POST","/api/implement"); } catch(e){ alert(e.message); }
+};
+
+// --- SSE ---
+function connect() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("state", (ev) => render(JSON.parse(ev.data)));
+  es.addEventListener("output", (ev) => {
+    const o = $("output");
+    o.textContent += JSON.parse(ev.data).text;
+    o.scrollTop = o.scrollHeight;
+  });
+  es.onerror = () => { /* browser auto-reconnects */ };
+}
+connect();
+api("GET","/api/state").then(render).catch(()=>{});
+</script>
+</body>
+</html>
