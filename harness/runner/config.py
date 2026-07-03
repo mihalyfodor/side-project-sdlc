@@ -47,6 +47,10 @@ class Config:
     provider: str = field(
         default_factory=lambda: os.environ.get("OPENCODE_PROVIDER", "proxy")
     )
+    # NOTE: this is the runner-side model. It cannot be the single source of
+    # truth because opencode needs its own config: the same model MUST also be
+    # listed in harness/sandbox/opencode.json (the sandbox provider config).
+    # server.py logs the active model_ref at startup so a mismatch is visible.
     model: str = field(
         default_factory=lambda: os.environ.get(
             "OPENROUTER_MODEL", "qwen/qwen3.6-35b-a3b"

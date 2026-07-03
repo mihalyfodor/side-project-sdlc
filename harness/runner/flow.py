@@ -11,6 +11,8 @@ ground truth for whether a task is done.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -18,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from . import artifacts
+from . import artifacts, checkpoint
 from .config import Config
 from .gitops import GitOps
 from .opencode_client import OpencodeClient, StreamChunk
@@ -53,6 +55,28 @@ class FeatureState:
     phase: Phase = Phase.TICKET
     escalations: list[Escalation] = field(default_factory=list)
     worktree: Path | None = None
+    # repo-relative test file path -> sha256, captured at feature start. Used
+    # to detect the model tampering with tests it did not author (finding 5).
+    test_baseline: dict[str, str] = field(default_factory=dict)
+
+
+def _snapshot_test_files(worktree: Path) -> dict[str, str]:
+    """Map repo-relative test file path -> sha256 hash.
+
+    Matches any ``*.py`` under a ``tests`` directory, plus any ``test_*.py``.
+    A green Verify means nothing if the model silently rewrote or deleted a
+    pre-existing test, so we snapshot them and compare before each commit.
+    """
+    result: dict[str, str] = {}
+    root = Path(worktree)
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root)
+        if "tests" in rel.parts or p.name.startswith("test_"):
+            try:
+                result[str(rel)] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                continue
+    return result
 
 
 # --- prompt templates -------------------------------------------------
@@ -149,10 +173,55 @@ class FeatureFlow:
     # --- helpers ------------------------------------------------------
     def _set_phase(self, phase: Phase) -> None:
         self.state.phase = phase
+        self.write_checkpoint()  # persist every phase change so a restart resumes
         self._on_phase()
 
     def _emit(self, text: str) -> None:
+        self._tee_log(text)
         self._on_text(text)
+
+    def _log_path(self) -> Path:
+        """Per-feature session log: survives the browser for debugging."""
+        return self.config.work_dir / f"{self.state.name}.log"
+
+    def _tee_log(self, text: str) -> None:
+        """Append every emitted chunk to ``<work_dir>/<name>.log`` (flushed)."""
+        try:
+            with self._log_path().open("a", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+        except OSError:
+            pass  # logging must never break the flow
+
+    # --- persistence --------------------------------------------------
+    def capture_test_baseline(self) -> None:
+        """Snapshot pre-existing test files at feature start (finding 5)."""
+        self.state.test_baseline = _snapshot_test_files(self.worktree)
+
+    def write_checkpoint(self) -> None:
+        """Persist the resumable slice of state to ``<work_dir>/<name>.state.json``."""
+        if self.state.worktree is None:
+            return
+        checkpoint.write_checkpoint(
+            self.config.work_dir,
+            self.state.name,
+            {
+                "name": self.state.name,
+                "ticket": self.state.ticket,
+                "phase": self.state.phase.value,
+                "worktree": str(self.state.worktree),
+                "repo": str(self.git.repo),
+                "test_baseline": self.state.test_baseline,
+            },
+        )
+
+    def _tests_tampered(self) -> list[str]:
+        """Pre-existing test files that were modified or deleted since start."""
+        baseline = self.state.test_baseline
+        if not baseline:
+            return []
+        current = _snapshot_test_files(self.worktree)
+        return [path for path, h in baseline.items() if current.get(path) != h]
 
     @property
     def worktree(self) -> Path:
@@ -269,14 +338,27 @@ class FeatureFlow:
         spec = artifacts.read_spec(self.worktree, self.state.name)
         tasks = artifacts.list_tasks(self.worktree, self.state.name)
 
-        for task in tasks:
-            if task.status == "done":
-                continue
-            ok = await self._implement_one(task, spec)
-            if not ok:
-                self._set_phase(Phase.HALTED)
-                return
-        self._set_phase(Phase.DONE)
+        try:
+            for task in tasks:
+                if task.status == "done":
+                    continue
+                ok = await self._implement_one(task, spec)
+                if not ok:
+                    self._set_phase(Phase.HALTED)
+                    return
+            self._set_phase(Phase.DONE)
+        except Exception as exc:  # noqa: BLE001 - never leave IMPLEMENTING silently
+            # Opencode errors, timeouts, etc. would otherwise die in the
+            # background task and leave the UI stuck in IMPLEMENTING forever.
+            self._emit(f"\n[harness] implementation error: {exc}\n")
+            self.state.escalations.append(
+                Escalation(
+                    task_number=0,
+                    title="implementation error",
+                    detail=str(exc),
+                )
+            )
+            self._set_phase(Phase.HALTED)
 
     async def _implement_one(self, task: artifacts.Task, spec: str) -> bool:
         name = self.state.name
@@ -303,6 +385,16 @@ class FeatureFlow:
                 passed, suite_output = self._run_cmd(self.config.suite_cmd)
                 if not passed:
                     output = f"[full suite failed]\n{suite_output}"
+            if passed:
+                # A green Verify is worthless if the model rewrote a test it
+                # didn't author. Treat any such tampering as a verify failure.
+                tampered = self._tests_tampered()
+                if tampered:
+                    passed = False
+                    output = (
+                        "you modified/deleted pre-existing tests — restore "
+                        f"them: {', '.join(tampered)}"
+                    )
             self._emit(f"\n[harness verify attempt {attempt + 1}] "
                        f"{'PASS' if passed else 'FAIL'}\n")
             if passed:
@@ -340,14 +432,28 @@ class FeatureFlow:
         return self._run_cmd(cmd)
 
     def _run_cmd(self, cmd: str) -> tuple[bool, str]:
+        """Run a model-authored command *inside* the sandbox container.
+
+        Verify and full-suite commands come from the model, so they must never
+        execute on the host. They run in the already-running opencode container
+        (which has python3 + pytest) with cwd /workspace via ``docker compose
+        exec``. WORKSPACE_DIR is exported so compose interpolates the same
+        volume binding that ``server._compose`` uses. The host never executes
+        model-authored strings; only ``docker`` with fixed argv does.
+        """
+        env = dict(os.environ)
+        env["WORKSPACE_DIR"] = str(self.worktree)
+        args = [
+            "docker", "compose", "-f", str(self.config.compose_file),
+            "exec", "-T", "-w", "/workspace", "opencode", "sh", "-c", cmd,
+        ]
         try:
             proc = subprocess.run(
-                cmd,
-                shell=True,
-                cwd=str(self.worktree),
+                args,
                 capture_output=True,
                 text=True,
                 timeout=self.config.task_timeout_s,
+                env=env,
             )
         except subprocess.TimeoutExpired:
             return False, f"verify timed out after {self.config.task_timeout_s}s"

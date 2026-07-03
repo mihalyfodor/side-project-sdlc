@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import time
+from collections import deque
 from pathlib import Path
 
 import httpx
@@ -20,11 +22,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import artifacts
+from . import artifacts, checkpoint
 from .config import Config, load_config
 from .flow import FeatureFlow, FeatureState, Phase
 from .gitops import GitOps
 from .opencode_client import OpencodeClient
+
+log = logging.getLogger("harness")
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
@@ -48,8 +52,11 @@ class FileEdit(BaseModel):
 class Broadcaster:
     """Fan-out of SSE messages to all connected clients."""
 
-    def __init__(self) -> None:
+    def __init__(self, buffer_size: int = 500) -> None:
         self._subscribers: set[asyncio.Queue[str]] = set()
+        # Ring buffer of the most recent output payloads, so a browser that
+        # refreshes mid-implement replays the tail instead of losing it.
+        self._buffer: deque[str] = deque(maxlen=buffer_size)
 
     def subscribe(self) -> asyncio.Queue[str]:
         q: asyncio.Queue[str] = asyncio.Queue(maxsize=1000)
@@ -59,8 +66,14 @@ class Broadcaster:
     def unsubscribe(self, q: asyncio.Queue[str]) -> None:
         self._subscribers.discard(q)
 
+    def history(self) -> list[str]:
+        """Buffered output payloads, oldest first (for SSE replay on connect)."""
+        return list(self._buffer)
+
     def publish(self, event: str, data: Any) -> None:
         payload = f"event: {event}\ndata: {json.dumps(data)}\n\n"
+        if event == "output":
+            self._buffer.append(payload)
         for q in list(self._subscribers):
             try:
                 q.put_nowait(payload)
@@ -173,6 +186,49 @@ class Harness:
 
 config = load_config()
 harness = Harness(config)
+
+
+def _rehydrate() -> None:
+    """Resume a mid-feature checkpoint on startup, if one exists.
+
+    Keeps the "no hidden DB" promise: state is reconstructed from the tiny
+    JSON checkpoint plus the still-present worktree. The sandbox is NOT
+    restarted here — it comes up lazily on the next session use. Stale
+    checkpoints whose worktree has vanished are ignored (and left for the
+    user to clean up).
+    """
+    for path in checkpoint.find_checkpoints(config.work_dir):
+        data = checkpoint.read_checkpoint(path)
+        if not data:
+            continue
+        worktree = Path(data.get("worktree", ""))
+        repo = Path(data.get("repo", ""))
+        if not worktree.exists() or not repo.exists():
+            continue
+        try:
+            phase = Phase(data["phase"])
+        except (KeyError, ValueError):
+            continue
+        harness.git = GitOps(repo, config.work_dir)
+        harness.state = FeatureState(
+            name=data["name"],
+            ticket=data.get("ticket", ""),
+            phase=phase,
+            worktree=worktree,
+            test_baseline=data.get("test_baseline", {}),
+        )
+        harness.flow = harness._make_flow()
+        log.info("rehydrated feature %r at phase %s", data["name"], phase.value)
+        return  # single active feature at a time
+
+
+# Model config lives in two places (finding 8): this runner's Config and the
+# sandbox's opencode.json. They cannot be fully unified. Log the active ref so
+# a mismatch is obvious at a glance.
+logging.basicConfig(level=logging.INFO)
+log.info("active model_ref = %s", config.model_ref)
+_rehydrate()
+
 app = FastAPI(title="Harness Runner")
 
 
@@ -208,6 +264,10 @@ async def create_feature(req: NewFeature) -> dict:
     state = FeatureState(name=name, ticket=req.ticket, worktree=worktree)
     harness.state = state
     harness.flow = harness._make_flow()
+    # Snapshot pre-existing tests + persist an initial checkpoint before any
+    # long-running work, so an early crash still leaves a resumable record.
+    harness.flow.capture_test_baseline()
+    harness.flow.write_checkpoint()
 
     # compose up + readiness poll are blocking; keep the event loop free
     await asyncio.to_thread(harness.sandbox_up, worktree)
@@ -255,12 +315,49 @@ async def implement() -> dict:
         async with harness._lock:
             try:
                 await flow.implement()
+            except Exception as exc:  # noqa: BLE001 - never leave IMPLEMENTING silent
+                # flow.implement() already guards itself, but belt-and-braces:
+                # any escape still halts + surfaces rather than dying quietly.
+                log.exception("implement() failed")
+                if harness.state:
+                    from .flow import Escalation
+
+                    harness.state.escalations.append(
+                        Escalation(0, "implementation error", str(exc))
+                    )
+                    harness.state.phase = Phase.HALTED
             finally:
                 if harness.state and harness.state.phase in (Phase.DONE, Phase.HALTED):
                     harness.sandbox_down()
+                    checkpoint.delete_checkpoint(
+                        harness.config.work_dir, harness.state.name
+                    )
                     harness._publish_state()
 
     asyncio.create_task(run())
+    return harness.snapshot()
+
+
+@app.delete("/api/feature")
+async def delete_feature() -> dict:
+    """Abort the active feature from any phase: tear everything down.
+
+    Stops the sandbox, removes the worktree + deletes the feature branch
+    (never main/current), drops in-memory state and the checkpoint.
+    """
+    if harness.state is None:
+        raise HTTPException(400, "no active feature")
+    name = harness.state.name
+    harness.sandbox_down()
+    if harness.git is not None:
+        try:
+            await asyncio.to_thread(harness.git.remove_feature, name)
+        except Exception as exc:  # noqa: BLE001 - report but still clear state
+            log.warning("remove_feature(%s) failed: %s", name, exc)
+    checkpoint.delete_checkpoint(harness.config.work_dir, name)
+    harness.state = None
+    harness.flow = None
+    harness._publish_state()
     return harness.snapshot()
 
 
@@ -309,8 +406,11 @@ async def events(request: Request) -> StreamingResponse:
 
     async def gen():
         try:
-            # Prime with current state.
+            # Prime with current state, then replay the recent output tail so
+            # a refresh mid-implement doesn't lose the buffered log.
             yield f"event: state\ndata: {json.dumps(harness.snapshot())}\n\n"
+            for payload in harness.bus.history():
+                yield payload
             while True:
                 if await request.is_disconnected():
                     break

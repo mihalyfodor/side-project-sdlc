@@ -86,6 +86,20 @@ class GitOps:
             if branch != "main":
                 self._git("branch", "-D", branch)
 
+    def remove_feature(self, feature: str) -> None:
+        """Tear down a feature: remove its worktree and delete its branch.
+
+        Safety: never deletes ``main`` or the repo's currently checked-out
+        branch (git would refuse the latter anyway, but we guard explicitly).
+        """
+        branch = self.branch_name(feature)
+        try:
+            current = self.default_branch()
+        except GitError:
+            current = ""
+        delete_branch = branch not in ("main", current)
+        self.remove_worktree(feature, delete_branch=delete_branch)
+
     def commit(self, feature: str, paths: Sequence[str], message: str) -> Commit:
         """Stage ``paths`` inside the worktree and commit. Returns the commit."""
         worktree = self.worktree_path(feature)

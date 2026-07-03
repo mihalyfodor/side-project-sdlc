@@ -61,6 +61,7 @@
   <h1>Harness Runner</h1>
   <span class="phase-pill" id="phasePill">no feature</span>
   <span class="muted" id="featureName"></span>
+  <button id="btnAbort" class="secondary" style="margin:0 0 0 auto;display:none;">Abort feature</button>
 </header>
 <main>
 
@@ -148,6 +149,7 @@ async function render(s) {
   $("featureName").textContent = s.name ? `· ${s.name}` : "";
 
   const active = !!s.phase && s.phase !== "DONE" && s.phase !== "HALTED";
+  $("btnAbort").style.display = s.phase ? "" : "none";
   enable("p-new", !active || !s.phase);
   enable("p-spec", ["TICKET","EXPLORING","SPEC_REVIEW"].includes(s.phase));
   enable("p-tasks", ["BREAKING_DOWN","TASKS_REVIEW"].includes(s.phase));
@@ -253,6 +255,13 @@ $("btnApproveTasks").onclick = async () => {
 $("btnImplement").onclick = async () => {
   busy($("btnImplement"),true);
   try { await api("POST","/api/implement"); } catch(e){ alert(e.message); }
+};
+$("btnAbort").onclick = async () => {
+  if (!confirm("Abort the active feature? This tears down the sandbox, "
+    + "removes the worktree and deletes the feature branch.")) return;
+  busy($("btnAbort"),true);
+  try { await api("DELETE","/api/feature"); } catch(e){ alert(e.message); }
+  finally { busy($("btnAbort"),false); }
 };
 
 // --- SSE ---
