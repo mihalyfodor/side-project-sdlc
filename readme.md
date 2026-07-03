@@ -14,7 +14,7 @@ Claude Code orchestrator + sub-agents. A Planner-tier orchestrator drives the se
 
 ### [harness/](harness/readme.md) — autonomous
 
-A Python harness with a web UI drives sandboxed [opencode](https://opencode.ai) sessions inside a locked-down Docker container (no git, no network except an API-key-holding proxy). You approve the spec and the task breakdown in the browser; implementation runs unattended — fresh session per task, test-gated commit per task — and you review the finished branch in your IDE. The SDLC is enforced by code, not by asking a model to behave.
+An AI coding agent in a locked box — no host access except one approved connection. A Python harness with a web UI drives sandboxed [opencode](https://opencode.ai) sessions inside a locked-down Docker container (no git, no network except an API-key-holding proxy). You approve the spec and the task breakdown in the browser; implementation runs unattended — fresh session per task, test-gated commit per task — and you review the finished branch in your IDE. The SDLC is enforced by code, not by asking a model to behave. Verified: rough ticket to a tested, committed feature branch in ~4.5 minutes for about $0.02 in tokens (qwen3.6-35b via OpenRouter).
 
 **Choosing:** present and steering → classic. Evening spec, unattended execution, morning review → harness.
 

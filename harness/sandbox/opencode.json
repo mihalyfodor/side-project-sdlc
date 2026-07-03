@@ -9,19 +9,13 @@
         "apiKey": "sandbox-dummy-key-real-key-injected-by-proxy"
       },
       "models": {
-        "deepseek/deepseek-chat": {
-          "name": "DeepSeek Chat (via proxy)"
-        },
-        "qwen/qwen3-coder-next": {
-          "name": "Qwen3 Coder Next (via proxy)"
-        },
         "qwen/qwen3.6-35b-a3b": {
           "name": "Qwen3.6 35B A3B (via proxy)"
         }
       }
     }
   },
-  "model": "proxy/qwen/qwen3-coder-next",
+  "model": "proxy/qwen/qwen3.6-35b-a3b",
   "permission": {
     "edit": "allow",
     "bash": "allow",

@@ -1,5 +1,18 @@
 # Harness SDLC (autonomous variant)
 
+An AI coding agent in a locked box — no access to your system except one approved connection. You approve the plan and the task list in a browser; it builds the feature unattended; nothing merges without a human. Verified: rough ticket to a tested, committed feature branch in **~4.5 minutes for about $0.02** in tokens (qwen3.6-35b via OpenRouter).
+
+## What it looks like
+
+![Spec review gate — approve the generated spec before any code](docs/img/spec-review.png)
+*Explore gate: the sandbox writes `spec.md`; you refine and approve it in the browser.*
+
+![Implementation running unattended, live output tail](docs/img/implementing.png)
+*Implement loop: one fresh session per task, test-first, streaming its output live.*
+
+![Terminal showing the finished feature branch and passing tests](docs/img/done.png)
+*Done: test-gated commits on `feature/<name>`, ready to review in your own IDE.*
+
 Same 3-phase, behavior-first process as [classic](../classic/readme.md), re-optimized for **autonomous, sandboxed runs** instead of interactive chat sessions.
 
 ## Motivation
@@ -76,7 +89,7 @@ The **proxy holds the API key**. The sandboxed container never sees credentials 
 1. **Ticket** — paste a rough feature description into the UI, pick the target git repo.
 2. **Explore** — sandboxed opencode session reads the workspace and writes `spec.md`; you refine it with feedback until it's right. **Gate: you approve the spec.**
 3. **Breakdown** — a session decomposes the spec into task `.md` files, each sized for one fresh 64K-context session. Edit them inline in the UI. **Gate: you approve the tasks.**
-4. **Implement** — one fresh session per task: test-first, self-review, verify command. The harness reruns the verify command and the full test suite itself as ground truth; green → one commit per task, red → retry with error context, then halt + escalate.
+4. **Implement** — one fresh session per task: test-first, self-review, verify command. The harness reruns the verify command and the full test suite itself as ground truth — inside the sandbox container, not on the host; green → one commit per task, red → retry with error context, then halt + escalate.
 5. **Done** — commits sit on `feature/<name>` in the target repo. Review the diff in your own IDE; merging is manual and yours.
 
 Plan and tasks live as plain `.md` files in the worktree (`docs/feature/<name>/`) — opencode reads them natively, the UI renders the same files, no hidden database.
@@ -99,9 +112,9 @@ Docker required. First feature start builds the sandbox + proxy images. Model is
 
 ## Status & caveats
 
-- **Working v1.** Verified end-to-end three times on the toy repo in [examples/](examples/README.md): ticket → spec → tasks → implemented tasks with tests → per-task commits → teardown, driven entirely through the UI (Playwright). Best run (qwen3.6-35b-a3b): 5 tasks, 7 tests, ~4.5 min ticket→done.
+- **Working v1.** Verified end-to-end three times on the toy repo in [examples/](examples/README.md): ticket → spec → tasks → implemented tasks with tests → per-task commits → teardown, driven entirely through the UI (Playwright). Best run (qwen3.6-35b-a3b): 5 tasks, 7 tests, ~4.5 min ticket→done. Verbatim artifacts from that run — spec, task files, commit list — are in [examples/sample-run/](examples/sample-run/README.md).
 - The harness guards the process, not code quality: models can still write thin tests or rewrite existing ones. The full-suite gate catches breakage, not deletion. Protecting existing test files is the next hardening step.
-- Runner state is in-memory; restart mid-feature means resetting the feature (worktree + branch).
+- Feature state survives a restart: it's derived from the worktree files, git log, and a small `<work_dir>/<name>.state.json` checkpoint, so the harness can resume a feature after a process restart rather than resetting it.
 - Very slow models (queued OpenRouter routes) will trip the 15-minute per-session budget by design.
 
 ## Docs

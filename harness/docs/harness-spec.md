@@ -16,7 +16,13 @@ Single page served by the harness. One screen, driven through the state machine 
 **Explicitly NO merge view and NO diff view.** Review and merge happen in the user's own IDE. The UI drives the process; it is not a code-review tool.
 
 ### opencode client
-Talks to opencode in **server/API mode** (`opencode serve`, HTTP on `:4096`). Never scrapes the TUI. Creates a session, sends the task prompt, streams output (for the SSE tail), collects the result.
+Talks to opencode in **server/API mode** (`opencode serve`, HTTP on `:4096`). Never scrapes the TUI. Creates a session, sends the task prompt, streams output (for the SSE tail), collects the result. Each feature's session output is also appended to a per-feature log at `<work_dir>/<name>.log` for after-the-fact inspection.
+
+### Verify runner
+After a task session reports green, the harness reruns the task's `Verify` command **inside the sandbox container** (`docker exec` into the opencode container against `/workspace`) as ground truth — it does not trust the session's self-report and does not run tests on the host. Green here → commit; red → failure ladder.
+
+### Abort
+`DELETE /api/feature` (see interface contract) tears a feature down mid-flight: stop the running session, `docker compose down`, remove the worktree + branch. Blast radius zero — `main` never saw it.
 
 ### Git manager
 - Worktree per feature (`git worktree add` off `feature/<name>`).
@@ -45,11 +51,13 @@ ticket ─► spec ──(gate)──► tasks ──(gate)──► implement l
                                               └──┘ sequential, one session per task
 ```
 
-State is **derived from `.md` files + git**, not stored separately:
+State is **derived from `.md` files + git**, with one small checkpoint file to record what can't be inferred (gate approvals):
 - feature exists ⇔ worktree + `docs/feature/<name>/spec.md` exist
-- spec approved ⇔ harness-recorded gate flag (small state file) + spec present
+- spec / tasks approved ⇔ recorded in the checkpoint file `<work_dir>/<name>.state.json` (a small per-feature JSON: current phase + which gates the user has approved)
 - task state ⇔ each task file's `Status` field
 - implement progress ⇔ commits on `feature/<name>` + task Statuses
+
+On restart, the harness **derives** live feature state by reading the worktree files, git log, and the `<name>.state.json` checkpoint — no in-memory state is required to resume a feature after a process restart.
 
 The harness **core is headless-drivable** — the UI is one client over the same API; the process can run without a browser.
 
@@ -78,6 +86,7 @@ The target project under development is mounted at **`/workspace`** in the sandb
 | `http://proxy:8000/v1` | inside compose `internal` network | OpenAI-compatible; the only provider opencode sees |
 | `opencode serve` on `:4096` | sandbox container | opencode server API; harness client target |
 | `/workspace` | sandbox container mount | the target project's git worktree (no `.git` reachable) |
+| `DELETE /api/feature` | host harness | abort the active feature: stop session, compose down, drop worktree + branch |
 
 - opencode is configured with a single provider pointing at `http://proxy:8000/v1`.
 - The proxy forwards to the selected backend and injects the API key from `.env`.

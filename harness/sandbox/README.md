@@ -55,7 +55,7 @@ polluted. It declares:
 - A single custom provider `proxy` using `npm: "@ai-sdk/openai-compatible"` with
   `options.baseURL: "http://proxy:8000/v1"` and a **dummy** `apiKey` (the real key
   is injected by the proxy, so opencode only needs a non-empty placeholder).
-- `model: "proxy/deepseek/deepseek-chat"`.
+- `model: "proxy/qwen/qwen3.6-35b-a3b"`.
 - `permission: { edit: allow, bash: allow, webfetch: allow }` — allow-all, which
   is safe because the container is sandboxed.
 
@@ -142,7 +142,7 @@ $ command -v git     -> git ABSENT (good)
 $ command -v pytest  -> pytest present (good)
 
 # E: chat completion through proxy, from INSIDE opencode container  (expect a reply)
-$ docker exec sandbox-opencode-1 wget -qO- --post-data='{"model":"deepseek/deepseek-chat","max_tokens":16,"messages":[{"role":"user","content":"Reply with just the word PONG"}]}' http://proxy:8000/v1/chat/completions
+$ docker exec sandbox-opencode-1 wget -qO- --post-data='{"model":"qwen/qwen3.6-35b-a3b","max_tokens":16,"messages":[{"role":"user","content":"Reply with just the word PONG"}]}' http://proxy:8000/v1/chat/completions
 {... "message":{"role":"assistant","content":"PONG",...},
  "usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13,...}}
 

@@ -45,6 +45,8 @@ Tasks run **sequentially**. Each task is **one fresh opencode session** that, wi
 3. self-reviews its own diff,
 4. runs the test suite (VERIFY).
 
+Ground truth is the harness, not the session's self-report: after the session claims green, the harness **reruns the task's `Verify` command inside the sandbox container** (against `/workspace`, never on the host) and only then decides.
+
 - **Green** → harness commits the worktree: **one commit per task** on `feature/<name>`, task Status → `done`.
 - **Red** after N retries, or an escalation trigger fires → **halt**, surface in the UI, task Status → `failed`. See Failure ladder.
 
