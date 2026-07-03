@@ -1,31 +1,19 @@
 """Async client for the opencode server API.
 
-=====================================================================
-ASSUMPTIONS / TODO (verify against a live opencode server before prod)
-=====================================================================
-Coded against https://opencode.ai/docs/server/ and the SDK type defs
-(packages/sdk/js/src/gen/types.gen.ts). Endpoints used:
+Contract (verified against a live `opencode serve` through multiple full
+end-to-end runs; docs: https://opencode.ai/docs/server/):
 
-  POST /session                      -> create session, returns {id, ...}
-  POST /session/:id/message          -> send prompt, await full assistant
-                                        reply (blocking). Body:
-                                        {model, agent?, parts:[{type:"text",
-                                         text:...}]}
-  GET  /event                        -> SSE bus. Events used:
-        message.part.updated  -> {properties:{part:{type:"text",text,
-                                   messageID,sessionID}, delta?}}
-        session.idle          -> {properties:{sessionID}} (turn finished)
+  POST /session               -> create session, returns {id, ...}
+  POST /session/:id/message   -> send prompt; body {model: {providerID,
+                                 modelID}, parts: [{type: "text", text}]}
+  GET  /event                 -> SSE bus. `message.part.updated` carries text
+                                 (explicit `delta` if present, else we diff
+                                 the part's full-text snapshot);
+                                 `session.idle` marks end-of-turn.
 
-Open assumptions:
-  * `model` in the message body is the "provider/model" ref (config.model_ref).
-    If opencode expects split {providerID, modelID}, adjust _message_body().
-  * Text streaming read from `part.text` (full snapshot). `delta` is used if
-    present, else we diff against the last snapshot for this part.
-  * session.idle with matching sessionID marks end-of-turn. If your build
-    emits a different terminal event, adjust _is_idle().
-  * SSE payloads are JSON objects on `data:` lines; `type` is the event kind
-    (falls back to a top-level "type" or "properties" wrapper).
-=====================================================================
+The SSE consumer is started *before* the prompt is fired (see
+FeatureFlow._run_session) so no events are lost — that ordering is
+intentional.
 """
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ ground truth for whether a task is done.
 from __future__ import annotations
 
 import asyncio
-import hashlib
+
 import os
 import re
 import subprocess
@@ -55,25 +55,32 @@ class FeatureState:
     phase: Phase = Phase.TICKET
     escalations: list[Escalation] = field(default_factory=list)
     worktree: Path | None = None
-    # repo-relative test file path -> sha256, captured at feature start. Used
-    # to detect the model tampering with tests it did not author (finding 5).
-    test_baseline: dict[str, str] = field(default_factory=dict)
+    # repo-relative test file path -> baseline test function names, captured
+    # at feature start. Used to detect the model removing/renaming tests it
+    # did not author (extending existing test files is allowed).
+    test_baseline: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _snapshot_test_files(worktree: Path) -> dict[str, str]:
-    """Map repo-relative test file path -> sha256 hash.
+_TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)", re.MULTILINE)
+
+
+def _snapshot_test_files(worktree: Path) -> dict[str, list[str]]:
+    """Map repo-relative test file path -> sorted test function names.
 
     Matches any ``*.py`` under a ``tests`` directory, plus any ``test_*.py``.
-    A green Verify means nothing if the model silently rewrote or deleted a
-    pre-existing test, so we snapshot them and compare before each commit.
+    A green Verify means nothing if the model silently removed a pre-existing
+    test, so we snapshot the test functions and compare before each commit.
+    Tracking function names (not file hashes) lets the model legitimately
+    *extend* an existing test file — only deleting/renaming a baseline test
+    or removing the file counts as tampering.
     """
-    result: dict[str, str] = {}
+    result: dict[str, list[str]] = {}
     root = Path(worktree)
     for p in root.rglob("*.py"):
         rel = p.relative_to(root)
         if "tests" in rel.parts or p.name.startswith("test_"):
             try:
-                result[str(rel)] = hashlib.sha256(p.read_bytes()).hexdigest()
+                result[str(rel)] = sorted(_TEST_DEF_RE.findall(p.read_text()))
             except OSError:
                 continue
     return result
@@ -216,12 +223,18 @@ class FeatureFlow:
         )
 
     def _tests_tampered(self) -> list[str]:
-        """Pre-existing test files that were modified or deleted since start."""
+        """Pre-existing test files whose baseline tests were removed/renamed,
+        or which were deleted outright. Extending a file is fine."""
         baseline = self.state.test_baseline
         if not baseline:
             return []
         current = _snapshot_test_files(self.worktree)
-        return [path for path, h in baseline.items() if current.get(path) != h]
+        tampered: list[str] = []
+        for path, names in baseline.items():
+            now = current.get(path)
+            if now is None or not set(names) <= set(now):
+                tampered.append(path)
+        return tampered
 
     @property
     def worktree(self) -> Path:
@@ -386,14 +399,14 @@ class FeatureFlow:
                 if not passed:
                     output = f"[full suite failed]\n{suite_output}"
             if passed:
-                # A green Verify is worthless if the model rewrote a test it
+                # A green Verify is worthless if the model deleted a test it
                 # didn't author. Treat any such tampering as a verify failure.
                 tampered = self._tests_tampered()
                 if tampered:
                     passed = False
                     output = (
-                        "you modified/deleted pre-existing tests — restore "
-                        f"them: {', '.join(tampered)}"
+                        "you removed or renamed pre-existing test functions — "
+                        f"restore them: {', '.join(tampered)}"
                     )
             self._emit(f"\n[harness verify attempt {attempt + 1}] "
                        f"{'PASS' if passed else 'FAIL'}\n")

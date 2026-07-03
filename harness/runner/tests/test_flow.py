@@ -7,7 +7,6 @@ so no docker/opencode is ever spun up. Async methods are driven with
 """
 
 import asyncio
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -112,37 +111,48 @@ def _write(p: Path, text: str) -> None:
 
 
 def test_snapshot_matches_test_files_only(tmp_path: Path) -> None:
-    _write(tmp_path / "tests" / "test_a.py", "x = 1\n")
-    _write(tmp_path / "pkg" / "test_b.py", "y = 2\n")
-    _write(tmp_path / "pkg" / "main.py", "z = 3\n")  # not a test -> excluded
+    _write(tmp_path / "tests" / "test_a.py", "def test_one(): pass\n")
+    _write(tmp_path / "pkg" / "test_b.py", "async def test_two(): pass\n")
+    _write(tmp_path / "pkg" / "main.py", "def test_x(): pass\n")  # not a test file
     snap = _snapshot_test_files(tmp_path)
     assert set(snap) == {"tests/test_a.py", "pkg/test_b.py"}
-    assert snap["tests/test_a.py"] == hashlib.sha256(b"x = 1\n").hexdigest()
+    assert snap["tests/test_a.py"] == ["test_one"]
+    assert snap["pkg/test_b.py"] == ["test_two"]
 
 
-def test_tests_tampered_flags_modify_and_delete(tmp_path: Path) -> None:
+def test_tests_tampered_flags_removal_not_extension(tmp_path: Path) -> None:
     flow, state = _make_flow(tmp_path, Phase.IMPLEMENTING)
     wt = flow.worktree
     keep = wt / "tests" / "test_keep.py"
-    edit = wt / "tests" / "test_edit.py"
+    extend = wt / "tests" / "test_extend.py"
+    rename = wt / "tests" / "test_rename.py"
     gone = wt / "tests" / "test_gone.py"
-    _write(keep, "assert True\n")
-    _write(edit, "assert True\n")
-    _write(gone, "assert True\n")
+    _write(keep, "def test_keep(): pass\n")
+    _write(extend, "def test_orig(): pass\n")
+    _write(rename, "def test_old_name(): pass\n")
+    _write(gone, "def test_bye(): pass\n")
 
     flow.capture_test_baseline()
     assert set(state.test_baseline) == {
         "tests/test_keep.py",
-        "tests/test_edit.py",
+        "tests/test_extend.py",
+        "tests/test_rename.py",
         "tests/test_gone.py",
     }
     assert flow._tests_tampered() == []
 
-    edit.write_text("assert False  # rewritten\n", encoding="utf-8")
+    # Extending an existing test file is legitimate — not tampering.
+    extend.write_text(
+        "def test_orig(): pass\ndef test_added(): pass\n", encoding="utf-8"
+    )
+    # Renaming a baseline test function IS tampering.
+    rename.write_text("def test_new_name(): pass\n", encoding="utf-8")
+    # Deleting a baseline test file IS tampering.
     gone.unlink()
 
     tampered = set(flow._tests_tampered())
-    assert tampered == {"tests/test_edit.py", "tests/test_gone.py"}
+    assert tampered == {"tests/test_rename.py", "tests/test_gone.py"}
+    assert "tests/test_extend.py" not in tampered
     assert "tests/test_keep.py" not in tampered
 
 
