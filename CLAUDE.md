@@ -1,17 +1,19 @@
 # Side Project SDLC
 
+Two SDLC variants: classic/ (this file governs it, drives interactive Claude Code sessions in this repo) and harness/ (autonomous runner — see harness/readme.md).
+
 ## Process
 
-Follow [docs/process.md](docs/process.md). Every feature goes through Exploration -> Implementation -> Refactoring with quality gates between phases.
+Follow [classic/docs/process.md](classic/docs/process.md). Every feature goes through Exploration -> Implementation -> Refactoring with quality gates between phases.
 
 ## Orchestrator role
 
 The main agent (you, reading this) IS the Planner orchestrator. On every turn:
-- Read [docs/process.md](docs/process.md) Orchestrator Behavior section
+- Read [classic/docs/process.md](classic/docs/process.md) Orchestrator Behavior section
 - If a PRD is active, read its status field first — work matches the phase
 - Follow Phase transition discipline; refuse work that doesn't match current phase
 - Delegate research/implementation/verification to sub-agents per Agent Roles table
-- On Architect escalation: present decision to user, log resolution to [docs/adr.md](docs/adr.md)
+- On Architect escalation: present decision to user, log resolution to [classic/docs/adr.md](classic/docs/adr.md)
 
 The orchestrator role is not delegatable to a sub-agent — the main agent always plays it directly, regardless of harness, session, or model.
 
@@ -27,9 +29,9 @@ The orchestrator role is not delegatable to a sub-agent — the main agent alway
 
 ## Quick Reference
 
-- PRDs: `docs/<NNN>-<feature-name>.md` (3-digit padded, `001`, `002`, ...)
-- Prototypes: `docs/prototypes/<feature-name>/`
-- Repo index: `docs/index.md`
+- PRDs: `classic/docs/<NNN>-<feature-name>.md` (3-digit padded, `001`, `002`, ...)
+- Prototypes: `classic/docs/prototypes/<feature-name>/`
+- Repo index: `classic/docs/index.md`
 - Branching: `main` (clean) + `feature/<name>` branches
 
 ## Project Agents
@@ -42,4 +44,4 @@ The orchestrator role is not delegatable to a sub-agent — the main agent alway
 - `scout` — read-only code locator, Phase 1 research
 - `reviewer` — diff reviewer, pre-gate findings
 
-Orchestrator runs at Planner tier. Design blockers escalate to Human (user) — see [docs/adr.md](docs/adr.md) for log of decisions. See [readme.md](readme.md) for tier→model mapping and [docs/process.md](docs/process.md) for full process.
+Orchestrator runs at Planner tier. Design blockers escalate to Human (user) — see [classic/docs/adr.md](classic/docs/adr.md) for log of decisions. See [classic/readme.md](classic/readme.md) for tier→model mapping and [classic/docs/process.md](classic/docs/process.md) for full process.

@@ -76,4 +76,4 @@ For a heavy feature (15+ behaviors), the ratio improves: cache hits scale with s
 
 ## Details
 
-See [docs/process.md](docs/process.md) for the full process. See [CLAUDE.md](CLAUDE.md) for agent map and principles.
+See [docs/process.md](docs/process.md) for the full process. See [CLAUDE.md](../CLAUDE.md) for agent map and principles.
